@@ -155,7 +155,8 @@ flowchart TD
 flowchart LR
     Signal["Drift, suy giảm hiệu suất, lịch hoặc yêu cầu rà soát"] --> Eligibility{"Đủ nhãn, chất lượng và độ đại diện?"}
     Eligibility -->|Chưa đủ| Wait["Ghi lý do và chờ dữ liệu"]
-    Eligibility -->|Đạt| Train["ZenML · DVC, EDA và CatBoost training"]
+    Eligibility -->|Đạt| Snapshot["DVC · lưu CSV đã chuẩn hóa vào MinIO"]
+    Snapshot -->|Đã lưu| Train["ZenML · huấn luyện CatBoost"]
     Train --> Compare["So sánh ứng viên và model hiện hành trên cùng test holdout"]
     Compare --> Gate{"Đạt tiêu chí so sánh?"}
     Gate -->|Không| Keep["Lưu kết quả đánh giá"]
@@ -165,7 +166,7 @@ flowchart LR
     Approve -->|Chưa| Hold["Ghi lý do và giữ phiên bản hiện hành"]
 ```
 
-Tải tệp kích hoạt tiếp nhận và xử lý dữ liệu. Phase 8 lấy một lượt monitoring đã yêu cầu retraining, dùng đúng CSV có nhãn và ghi liên kết trong `retraining_runs`. Với lô tháng đơn lẻ, tập test chung chỉ lấy bộ đặc trưng V1 chưa thấy khi train hoặc chọn ngưỡng. Chia theo nhóm bộ đặc trưng nhằm giữ các dòng trùng trong cùng một phần. Chọn ngưỡng ứng viên trên validation. Tiêu chí phê duyệt yêu cầu AP tăng có bằng chứng trên test chung, Recall và Precision ít nhất bằng phiên bản hiện hành, đồng thời đạt kiểm tra artifact, API và rollback. [Tiêu chí phê duyệt Phase 8](README.md#tiêu-chí-phê-duyệt-phase-8)
+Tải tệp kích hoạt tiếp nhận và xử lý dữ liệu. Phase 8 lấy một lượt monitoring đã yêu cầu retraining, đẩy đúng CSV đã chuẩn hóa và có nhãn vào DVC trước khi huấn luyện, rồi ghi con trỏ và checksum trong MLflow và `retraining_runs`. Với lô tháng đơn lẻ, tập test chung chỉ lấy bộ đặc trưng V1 chưa thấy khi train hoặc chọn ngưỡng. Chia theo nhóm bộ đặc trưng nhằm giữ các dòng trùng trong cùng một phần. Chọn ngưỡng ứng viên trên validation. Tiêu chí phê duyệt yêu cầu AP tăng có bằng chứng trên test chung, Recall và Precision ít nhất bằng phiên bản hiện hành, đồng thời đạt kiểm tra artifact, API và rollback. [Tiêu chí phê duyệt Phase 8](README.md#tiêu-chí-phê-duyệt-phase-8)
 
 ## 7. Cây thư mục dự kiến
 

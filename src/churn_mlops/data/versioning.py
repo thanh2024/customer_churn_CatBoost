@@ -47,3 +47,16 @@ def publish_reference(content: bytes) -> tuple[Path, str]:
     pointer = target.with_suffix(".csv.dvc")
     _dvc("push", pointer, Path.cwd())
     return pointer, checksum
+
+
+def publish_retraining_snapshot(content: bytes, workspace: Path) -> Path:
+    """Push the validated CSV from a fresh DVC workspace and return its pointer."""
+    (workspace / ".dvc").mkdir()
+    shutil.copyfile(Path(".dvc/config"), workspace / ".dvc/config")
+    checksum = hashlib.sha256(content).hexdigest()
+    target = Path(f"retraining-{checksum}.csv")
+    (workspace / target).write_bytes(content)
+    _dvc("add", target, workspace)
+    pointer = target.with_suffix(".csv.dvc")
+    _dvc("push", pointer, workspace)
+    return workspace / pointer

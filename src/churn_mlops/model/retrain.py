@@ -18,7 +18,7 @@ from sklearn.model_selection import GroupShuffleSplit
 
 from churn_mlops.data.preprocessing import prepare_features, prepare_training
 from churn_mlops.data.validation import feature_definition, validate_csv
-from churn_mlops.data.versioning import restore_snapshot
+from churn_mlops.data.versioning import publish_retraining_snapshot, restore_snapshot
 from churn_mlops.model.approval import previous_approval, review_candidate
 from churn_mlops.model.evaluate import choose_threshold, classification_metrics, matrix
 from churn_mlops.model.predict import load_serving_model
@@ -117,7 +117,8 @@ def _fit(features, labels, splits, baseline, config):
     return model, test_features, candidate_scores, metrics
 
 
-def _log_comparison(client, experiment, key, metadata, features, labels, splits, baseline, config, schema_path):
+def _log_comparison(client, experiment, key, metadata, features, labels, splits, baseline, config, schema_path,
+                    *, payload):
     previous = client.search_runs(
         [experiment], f"tags.`retraining.key` = '{key}' and attributes.status = 'FINISHED'", max_results=1,
     )
@@ -127,6 +128,12 @@ def _log_comparison(client, experiment, key, metadata, features, labels, splits,
     with mlflow.start_run(experiment_id=experiment, run_name=f"catboost-retraining-{metadata['period']}") as run:
         mlflow.set_tags({"retraining.key": key, "training.origin": "phase8_drift_batch",
                          "model.approval": "pending", "monitoring.run_id": metadata["monitoring_run_id"]})
+        with TemporaryDirectory(prefix="churn-retraining-dvc-") as directory:
+            pointer = publish_retraining_snapshot(payload, Path(directory))
+            mlflow.log_artifact(str(pointer), "dataset")
+        metadata = {**metadata, "dataset_dvc_pointer": f"dataset/{pointer.name}"}
+        mlflow.log_params({"dataset_dvc_pointer": metadata["dataset_dvc_pointer"],
+                           "dataset_sha256": metadata["processed_sha256"]})
         model, test, scores, metrics = _fit(features, labels, splits, baseline, config)
         threshold = metrics["challenger"]["threshold"]
         predicted = (scores > threshold).astype("int64")
@@ -215,7 +222,10 @@ def retrain_from_monitoring(run_id: UUID, config_path: str, schema_path: str, tr
                         "test_class_counts": {str(label): int(count) for label, count in labels.loc[splits["test"]].value_counts().items()},
                         "drifted_features": signal["retraining"]["features_above_threshold"]}
             experiment = mlflow.set_experiment(_EXPERIMENT).experiment_id
-            summary = _log_comparison(client, experiment, key, metadata, features, labels, splits, baseline, config, schema_path)
+            summary = _log_comparison(
+                client, experiment, key, metadata, features, labels, splits, baseline, config, schema_path,
+                payload=payload,
+            )
             approval = previous_approval(client, summary["mlflow_run_id"])
             if approval is None:
                 approval = review_candidate(client, summary, features, labels, baseline, baseline_seen, load_baseline)

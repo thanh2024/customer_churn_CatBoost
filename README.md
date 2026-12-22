@@ -233,7 +233,7 @@ docker compose --env-file .env -f infrastructure/compose.yaml --profile monitori
 
 ## Phase 8 · Huấn luyện lại và so sánh với V1
 
-Truyền `run_id` của lượt monitoring có `summary.retraining.status = requested`. Pipeline ZenML kiểm tra lại batch đã validation, revision CSV và model V1 mà lượt monitoring đã dùng, rồi đọc đúng CSV có nhãn từ MinIO.
+Truyền `run_id` của lượt monitoring có `summary.retraining.status = requested`. Pipeline ZenML kiểm tra lại batch đã validation, revision CSV và model V1 mà lượt monitoring đã dùng, rồi đọc đúng CSV có nhãn từ MinIO. Trước khi fit ứng viên, pipeline đẩy nguyên bản CSV đã chuẩn hóa vào DVC remote trên MinIO. Nếu không đẩy được snapshot, lần huấn luyện dừng trước bước fit. Kết quả phê duyệt không ảnh hưởng đến việc giữ snapshot.
 
 ```sh
 docker compose --env-file .env -f infrastructure/compose.yaml build training
@@ -243,7 +243,7 @@ docker compose --env-file .env -f infrastructure/compose.yaml run --rm training 
 
 Pipeline chia lô theo nhóm bộ 11 đặc trưng để các dòng có cùng đặc trưng ở cùng một phần. Tập test loại các bộ đặc trưng xuất hiện trong train hoặc validation của V1 dựa trên manifest từ MLflow và dữ liệu V1 đã ghim qua DVC. Với một lô tháng, pipeline dùng seed cố định và tỷ lệ mục tiêu 60/20/20 cho train, validation và test. Nếu số dòng đủ điều kiện thấp hơn mục tiêu, tập test dùng toàn bộ số dòng đủ điều kiện còn lại. Cả hai model chấm cùng test. V1 dùng ngưỡng Registry. Ứng viên chọn ngưỡng tối đa F1 trên validation trước khi chấm test.
 
-MLflow lưu model ứng viên, checksum, chỉ mục dòng theo phần chia, ngưỡng, các chỉ số, confusion matrix và chênh lệch trong `evaluation/comparison.json`. PostgreSQL lưu mối liên hệ với batch và lượt monitoring trong `retraining_runs`. Chạy lại cùng tín hiệu và cấu hình dùng lại model đã hoàn tất. Pipeline tự đánh giá model đã lưu nếu run chưa có kết quả theo chính sách hiện hành.
+MLflow lưu tệp `.dvc` trong `dataset/`, ghi đường dẫn `dataset_dvc_pointer` và SHA-256 đã kiểm tra trong run. Tải tệp `.dvc` về một workspace có cùng cấu hình DVC rồi dùng `dvc pull` để lấy lại CSV. `evaluation/comparison.json` lưu con trỏ, checksum, model ứng viên, ngưỡng và các chỉ số. Chỉ mục dòng theo phần chia nằm trong `dataset/partitions.csv`. PostgreSQL lưu mối liên hệ với batch và lượt monitoring trong `retraining_runs`. Chạy lại cùng tín hiệu và cấu hình dùng lại model đã hoàn tất. Pipeline tự đánh giá model đã lưu nếu run chưa có kết quả theo chính sách hiện hành.
 
 ### Tiêu chí phê duyệt Phase 8
 
