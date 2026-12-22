@@ -20,7 +20,7 @@ chown -R churn-deploy:churn-deploy "$staging"
 compose=(runuser -u churn-deploy -- docker compose --env-file .env -f infrastructure/compose.yaml
   --profile drive --profile training --profile monitoring --profile serving)
 "${compose[@]}" build collector training monitoring
-"${compose[@]}" run --rm --no-deps -T --entrypoint python \
+"${compose[@]}" -f infrastructure/compose.pipeline.yaml run --rm --no-deps --pull never -T --entrypoint python \
   -v "$staging:/bootstrap:ro" -v "$worktree/scripts/bootstrap_v1_lineage.py:/bootstrap_v1_lineage.py:ro" \
   training /bootstrap_v1_lineage.py
 

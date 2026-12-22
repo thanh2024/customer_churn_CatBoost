@@ -1,0 +1,11 @@
+services:
+  collector:
+    build: !reset null
+  data:
+    build: !reset null
+  monitoring:
+    build: !reset null
+  training:
+    build: !reset null
+  api:
+    build: !reset null

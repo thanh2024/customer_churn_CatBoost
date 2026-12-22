@@ -12,9 +12,11 @@ from scripts.promote_model import POLICY, ROOT, Promotion, Registry, Serving, ex
 class Pipeline:
     def __init__(self, mlflow_url, api_url, timeout):
         self.compose = ["docker", "compose", "--env-file", ".env", "-f", "infrastructure/compose.yaml",
+                        "-f", "infrastructure/compose.pipeline.yaml",
                         "--profile", "drive", "--profile", "training", "--profile", "monitoring", "--profile", "serving"]
         self.registry = Registry(mlflow_url)
         self.serving = Serving(api_url, timeout)
+        self.serving.compose = self.compose
         self.promotion_dir = ROOT / ".promotion"
         self.promotion = Promotion(self.registry, self.serving, self.promotion_dir / "pending.json")
 

@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 compose=(docker compose --env-file .env -f infrastructure/compose.yaml)
 "${compose[@]}" --profile '*' config --quiet
+"${compose[@]}" -f infrastructure/compose.pipeline.yaml --profile '*' config --quiet
 if [[ ${1:-} == --build ]]; then
   "${compose[@]}" --profile training build collector monitoring training
 fi
