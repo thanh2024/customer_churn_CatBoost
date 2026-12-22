@@ -1,0 +1,6 @@
+model_uri: models:/telco-churn-catboost/1
+reference_pointer: data/versioned/reference/catboost-v1-18ad4ac26d26e161.csv.dvc
+reference_sha256: 18ad4ac26d26e161db14c52a0b876f93a52d81c9360c43ad68f36e42149f154d
+psi_threshold: 0.1
+min_rows: 100
+poll_interval_minutes: 1440

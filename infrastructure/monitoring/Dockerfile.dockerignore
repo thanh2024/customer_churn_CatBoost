@@ -1,0 +1,13 @@
+**
+!src/
+!src/**
+src/**/__pycache__/
+src/**/*.pyc
+src/*.egg-info/
+src/**/*.csv
+!infrastructure/
+!infrastructure/postgres/
+!infrastructure/postgres/migrations/
+!infrastructure/postgres/migrations/007_monitoring_runs.sql
+!.dvc/
+!.dvc/config

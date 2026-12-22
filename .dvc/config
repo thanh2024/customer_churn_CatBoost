@@ -1,0 +1,6 @@
+[core]
+    no_scm = true
+    remote = minio
+['remote "minio"']
+    url = s3://mlops-datasets/dvc
+    endpointurl = http://minio:9000

@@ -1,0 +1,5 @@
+outs:
+- md5: 19f849082d2c126049a22c0efe395b46
+  size: 971878
+  hash: md5
+  path: telco-3281639149f21b9a.csv

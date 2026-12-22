@@ -1,0 +1,29 @@
+{
+  "schema_version": "telco-catboost-v1-phase5",
+  "features": {
+    "tenure": "integer",
+    "MonthlyCharges": "number",
+    "TotalCharges": "number",
+    "Contract": "categorical",
+    "InternetService": "categorical",
+    "PaymentMethod": "categorical",
+    "PaperlessBilling": "categorical",
+    "OnlineSecurity": "categorical",
+    "TechSupport": "categorical",
+    "SeniorCitizen": "integer",
+    "Dependents": "categorical"
+  },
+  "target": {
+    "column": "Churn",
+    "mapping": {"No": 0, "Yes": 1}
+  },
+  "cohort": {
+    "column": "InternetService",
+    "allowed": ["DSL", "Fiber optic"]
+  },
+  "preprocessing": {
+    "TotalCharges": "Fill a missing charge with zero only when tenure is zero.",
+    "categorical": "Keep validated strings and use CatBoost native categorical encoding.",
+    "numeric": "Keep integer or floating-point types as declared in features."
+  }
+}

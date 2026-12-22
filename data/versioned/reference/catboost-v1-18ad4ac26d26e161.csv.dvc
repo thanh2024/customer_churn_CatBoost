@@ -1,0 +1,5 @@
+outs:
+- md5: 3ebf784fe19dda97b5ae912c1fc4d3bc
+  size: 239061
+  hash: md5
+  path: catboost-v1-18ad4ac26d26e161.csv

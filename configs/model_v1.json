@@ -1,0 +1,22 @@
+{
+  "dataset_pointer": "data/versioned/training/telco-3281639149f21b9a.csv.dvc",
+  "dataset_sha256": "3281639149f21b9ae68c21245c383b35afdd2705ad005f1bc5c20da416430c35",
+  "split_seed": 42,
+  "validation_fraction": 0.2,
+  "test_fraction": 0.2,
+  "experiment": "telco-churn-training",
+  "registered_model": "telco-churn-catboost",
+  "catboost": {
+    "iterations": 330,
+    "depth": 5,
+    "learning_rate": 0.035,
+    "l2_leaf_reg": 10,
+    "random_strength": 2,
+    "random_seed": 42,
+    "loss_function": "Logloss",
+    "task_type": "CPU",
+    "thread_count": 4,
+    "allow_writing_files": false,
+    "verbose": false
+  }
+}

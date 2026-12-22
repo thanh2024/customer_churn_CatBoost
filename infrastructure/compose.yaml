@@ -1,0 +1,285 @@
+name: churn-mlops
+
+services:
+  postgres:
+    image: postgres:16.13-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run python3 scripts/init_local_env.py}
+      CHURN_DB_PASSWORD: ${CHURN_DB_PASSWORD:?required}
+      MLFLOW_DB_PASSWORD: ${MLFLOW_DB_PASSWORD:?required}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/01-databases.sh:/docker-entrypoint-initdb.d/01-databases.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d mlflow"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  minio:
+    image: churn-minio:2025-10-15
+    build: ./minio
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?required}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?required}
+    ports:
+      - "127.0.0.1:${MINIO_API_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:9000/minio/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  minio-init:
+    image: churn-minio:2025-10-15
+    pull_policy: never
+    entrypoint: ["/bin/sh", "/bootstrap.sh"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?required}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?required}
+      MLFLOW_S3_ACCESS_KEY: ${MLFLOW_S3_ACCESS_KEY:?required}
+      MLFLOW_S3_SECRET_KEY: ${MLFLOW_S3_SECRET_KEY:?required}
+      ZENML_S3_ACCESS_KEY: ${ZENML_S3_ACCESS_KEY:?required}
+      ZENML_S3_SECRET_KEY: ${ZENML_S3_SECRET_KEY:?required}
+      CHURN_DATA_ACCESS_KEY: ${CHURN_DATA_ACCESS_KEY:-churn-data}
+      CHURN_DATA_SECRET_KEY: ${CHURN_DATA_SECRET_KEY:-}
+      DVC_ACCESS_KEY: ${DVC_ACCESS_KEY:-churn-dvc}
+      DVC_SECRET_KEY: ${DVC_SECRET_KEY:-}
+    volumes:
+      - ./minio/bootstrap.sh:/bootstrap.sh:ro
+    depends_on:
+      minio:
+        condition: service_healthy
+
+  mlflow:
+    image: churn-mlflow:3.5.1
+    build: ./mlflow
+    restart: unless-stopped
+    environment:
+      MLFLOW_DB_PASSWORD: ${MLFLOW_DB_PASSWORD:?required}
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      AWS_ACCESS_KEY_ID: ${MLFLOW_S3_ACCESS_KEY:?required}
+      AWS_SECRET_ACCESS_KEY: ${MLFLOW_S3_SECRET_KEY:?required}
+      AWS_DEFAULT_REGION: us-east-1
+    ports:
+      - "127.0.0.1:${MLFLOW_PORT:-5500}:5000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:5000/health', timeout=3).close()"]
+      interval: 5s
+      timeout: 5s
+      start_period: 20s
+      retries: 24
+
+  zenml:
+    image: zenmldocker/zenml-server:0.91.2
+    platform: linux/amd64
+    restart: unless-stopped
+    environment:
+      ZENML_LOCAL_STORES_PATH: /zenml/.zenconfig/local_stores
+      ZENML_SERVER_AUTO_ACTIVATE: "1"
+      ZENML_DEFAULT_USER_NAME: admin
+      ZENML_DEFAULT_USER_PASSWORD: ${ZENML_ADMIN_PASSWORD:?required}
+      ZENML_SERVER_JWT_SECRET_KEY: ${ZENML_JWT_SECRET:?required}
+      ZENML_ANALYTICS_OPT_IN: "false"
+    ports:
+      - "127.0.0.1:${ZENML_PORT:-8080}:8080"
+    volumes:
+      - zenml_data:/zenml/.zenconfig/local_stores
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/health', timeout=3).close()"]
+      interval: 5s
+      timeout: 5s
+      start_period: 20s
+      retries: 24
+
+  zenml-init:
+    image: churn-zenml-client:0.91.2
+    build: ./zenml
+    environment:
+      ZENML_STORE_URL: http://zenml:8080
+      ZENML_STORE_USERNAME: admin
+      ZENML_STORE_PASSWORD: ${ZENML_ADMIN_PASSWORD:?required}
+      AWS_ACCESS_KEY_ID: ${ZENML_S3_ACCESS_KEY:?required}
+      AWS_SECRET_ACCESS_KEY: ${ZENML_S3_SECRET_KEY:?required}
+      AWS_DEFAULT_REGION: us-east-1
+    depends_on:
+      zenml:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+
+  collector:
+    profiles: ["drive"]
+    image: churn-drive-collector:phase-3
+    build:
+      context: ..
+      dockerfile: infrastructure/collector/Dockerfile
+    restart: unless-stopped
+    environment:
+      CHURN_DB_PASSWORD: ${CHURN_DB_PASSWORD:?required}
+      GOOGLE_DRIVE_FOLDER_ID: ${GOOGLE_DRIVE_FOLDER_ID:-}
+      GOOGLE_DRIVE_SHARED_DRIVE_ID: ${GOOGLE_DRIVE_SHARED_DRIVE_ID:-}
+      GOOGLE_DRIVE_AUTH: ${GOOGLE_DRIVE_AUTH:-service_account}
+      GOOGLE_DRIVE_CREDENTIALS_FILE: ${GOOGLE_DRIVE_CREDENTIALS_FILE:+/run/secrets/drive-credentials.json}
+      DRIVE_SCAN_INTERVAL_MINUTES: ${DRIVE_SCAN_INTERVAL_MINUTES:-1440}
+      DRIVE_SPOOL_DIR: /var/lib/churn/drive-spool
+    volumes:
+      - drive_spool:/var/lib/churn/drive-spool
+      - type: bind
+        source: ${GOOGLE_DRIVE_CREDENTIALS_FILE:-../.env.example}
+        target: /run/secrets/drive-credentials.json
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  data:
+    profiles: ["data", "training"]
+    image: churn-data:phase-4
+    build:
+      context: ..
+      dockerfile: infrastructure/data/Dockerfile
+    environment:
+      CHURN_DB_PASSWORD: ${CHURN_DB_PASSWORD:?required}
+      CHURN_DATA_ACCESS_KEY: ${CHURN_DATA_ACCESS_KEY:-churn-data}
+      CHURN_DATA_SECRET_KEY: ${CHURN_DATA_SECRET_KEY:-}
+      AWS_ACCESS_KEY_ID: ${DVC_ACCESS_KEY:-churn-dvc}
+      AWS_SECRET_ACCESS_KEY: ${DVC_SECRET_KEY:-}
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_EC2_METADATA_DISABLED: "true"
+      DVC_NO_ANALYTICS: "true"
+    volumes:
+      - ../data:/app/data
+      - ../configs:/app/configs:ro
+      - drive_spool:/var/lib/churn/drive-spool:ro
+      - data_dvc_cache:/app/.dvc/cache
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+
+  training:
+    profiles: ["training"]
+    image: churn-training:phase-5
+    build:
+      context: ..
+      dockerfile: infrastructure/training/Dockerfile
+      additional_contexts:
+        phase4: service:data
+    environment:
+      CHURN_DB_PASSWORD: ${CHURN_DB_PASSWORD:?required}
+      CHURN_DATA_ACCESS_KEY: ${CHURN_DATA_ACCESS_KEY:-churn-data}
+      CHURN_DATA_SECRET_KEY: ${CHURN_DATA_SECRET_KEY:-}
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      ZENML_STORE_URL: http://zenml:8080
+      ZENML_STORE_USERNAME: admin
+      ZENML_STORE_PASSWORD: ${ZENML_ADMIN_PASSWORD:?required}
+      ZENML_ANALYTICS_OPT_IN: "false"
+      AWS_ACCESS_KEY_ID: ${ZENML_S3_ACCESS_KEY:?required}
+      AWS_SECRET_ACCESS_KEY: ${ZENML_S3_SECRET_KEY:?required}
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_EC2_METADATA_DISABLED: "true"
+      DVC_NO_ANALYTICS: "true"
+      DVC_ACCESS_KEY: ${DVC_ACCESS_KEY:-churn-dvc}
+      DVC_SECRET_KEY: ${DVC_SECRET_KEY:-}
+    volumes:
+      - ../data:/app/data
+      - ../configs:/app/configs:ro
+      - data_dvc_cache:/app/.dvc/cache
+    depends_on:
+      mlflow:
+        condition: service_healthy
+      zenml-init:
+        condition: service_completed_successfully
+
+  api:
+    profiles: ["serving"]
+    image: churn-api:phase-6
+    build:
+      context: ..
+      dockerfile: infrastructure/api/Dockerfile
+    restart: unless-stopped
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      CHURN_MODEL_NAME: ${CHURN_MODEL_NAME:-telco-churn-catboost}
+      CHURN_MODEL_VERSION: ${CHURN_MODEL_VERSION:-1}
+      CHURN_MODEL_ALIAS: production
+      CHURN_DB_PASSWORD: ${CHURN_DB_PASSWORD:?required}
+    ports:
+      - "127.0.0.1:${CHURN_API_PORT:-8000}:8000"
+    depends_on:
+      mlflow:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=3).close()"]
+      interval: 5s
+      timeout: 5s
+      start_period: 25s
+      retries: 10
+
+  monitoring:
+    profiles: ["monitoring"]
+    image: churn-monitoring:phase-7
+    build:
+      context: ..
+      dockerfile: infrastructure/monitoring/Dockerfile
+    command: ["--watch"]
+    restart: unless-stopped
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      CHURN_DB_PASSWORD: ${CHURN_DB_PASSWORD:?required}
+      CHURN_DATA_ACCESS_KEY: ${CHURN_DATA_ACCESS_KEY:-churn-data}
+      CHURN_DATA_SECRET_KEY: ${CHURN_DATA_SECRET_KEY:-}
+      DVC_ACCESS_KEY: ${DVC_ACCESS_KEY:-churn-dvc}
+      DVC_SECRET_KEY: ${DVC_SECRET_KEY:-}
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_EC2_METADATA_DISABLED: "true"
+      DVC_NO_ANALYTICS: "true"
+    volumes:
+      - ../data/versioned/reference:/app/data/versioned/reference:ro
+      - ../configs:/app/configs:ro
+    depends_on:
+      mlflow:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+
+  smoke:
+    profiles: ["checks"]
+    image: churn-mlflow:3.5.1
+    pull_policy: never
+    command: ["python", "smoke.py"]
+    environment:
+      CHURN_DB_PASSWORD: ${CHURN_DB_PASSWORD:?required}
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+    depends_on:
+      mlflow:
+        condition: service_healthy
+      zenml-init:
+        condition: service_completed_successfully
+
+volumes:
+  postgres_data:
+  minio_data:
+  zenml_data:
+  drive_spool:
+  data_dvc_cache:

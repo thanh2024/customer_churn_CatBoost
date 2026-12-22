@@ -1,0 +1,14 @@
+{$CHURN_DOMAIN} {
+    basic_auth {
+        churn {$CHURN_PASSWORD_HASH}
+    }
+    @allowed path /health /predict /model-version
+    handle @allowed {
+        reverse_proxy 127.0.0.1:8000 {
+            header_up -Authorization
+        }
+    }
+    handle {
+        respond 404
+    }
+}

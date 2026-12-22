@@ -1,0 +1,14 @@
+**
+!pyproject.toml
+!README.md
+!src/
+!src/**
+src/**/__pycache__/
+src/**/*.pyc
+src/*.egg-info/
+!infrastructure/
+!infrastructure/postgres/
+!infrastructure/postgres/migrations/
+!infrastructure/postgres/migrations/003_drive_collection.sql
+
+src/**/*.csv

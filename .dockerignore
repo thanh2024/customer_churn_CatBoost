@@ -1,0 +1,13 @@
+**
+!src/
+!src/**
+!README.md
+!pyproject.toml
+!.dvc/
+!.dvc/config
+!infrastructure/
+!infrastructure/postgres/
+!infrastructure/postgres/migrations/
+!infrastructure/postgres/migrations/*.sql
+**/__pycache__
+**/*.egg-info
