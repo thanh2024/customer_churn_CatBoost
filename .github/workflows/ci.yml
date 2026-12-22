@@ -22,12 +22,17 @@ jobs:
       - run: python3 -m compileall -q src scripts tests
       - run: bash scripts/ci.sh --build
   deploy:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' && vars.CHURN_AUTO_DEPLOY == 'true') ||
+       (github.event_name == 'workflow_dispatch' && inputs.deploy))
     needs: tests
     environment: production
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    concurrency: churn-production
+    concurrency:
+      group: churn-production
+      cancel-in-progress: false
     permissions: {}
     steps:
       - name: Deploy tested commit
@@ -41,8 +46,10 @@ jobs:
           umask 077
           [[ "$VPS_TARGET" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_-]*@[a-zA-Z0-9.-]+$ ]]
           [[ "${VPS_PORT:-22}" =~ ^[0-9]+$ ]]
+          [[ -n "$VPS_KEY" && -n "$VPS_KNOWN_HOSTS" ]]
           printf '%s\n' "$VPS_KEY" > "$RUNNER_TEMP/key"
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$RUNNER_TEMP/hosts"
           ssh -i "$RUNNER_TEMP/key" -p "${VPS_PORT:-22}" -o BatchMode=yes \
+            -o IdentitiesOnly=yes -o ConnectTimeout=15 \
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/hosts" \
             "$VPS_TARGET" "bash /opt/churn-release.sh $GITHUB_SHA"

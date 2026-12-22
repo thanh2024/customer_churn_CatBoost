@@ -1,13 +1,13 @@
 # Vận hành Phase 9
 
-GitHub Actions chạy 19 unit test không cần CSV khi push hoặc mở pull request. Chạy `bash scripts/ci.sh --build` sau khi tạo .env. Khi máy có image training và CSV đúng checksum, chạy `bash scripts/ci.sh --with-data` để kiểm tra cả 22 bài. Script dùng image cục bộ nếu không truyền --build.
+GitHub Actions chạy 21 unit test không cần CSV khi push hoặc mở pull request. Chạy `bash scripts/ci.sh --build` sau khi tạo .env. Khi máy có image training và CSV đúng checksum, chạy `bash scripts/ci.sh --with-data` để kiểm tra cả 24 bài. Script dùng image cục bộ nếu không truyền --build.
 
 ## VPS
 
-1. Trên VPS Linux có Docker Compose, Python 3, curl và Caddy 2.8+, checkout commit đã qua CI. Tạo .env quyền 600 ngoài Git. Dùng thông tin đăng nhập khớp volume nếu khôi phục. Chỉ mở SSH cho quản trị viên và 80/443 cho Caddy. Giữ nguyên binding loopback cho dịch vụ nội bộ.
+1. Trên VPS Linux có Docker Compose, Python 3 và curl, checkout commit đã qua CI. Tạo `.env` quyền 600 ngoài Git. Dùng thông tin đăng nhập khớp volume nếu khôi phục. Giữ nguyên binding loopback cho dịch vụ nội bộ.
 2. Khởi tạo hạ tầng theo README, khôi phục hoặc huấn luyện V1 và xác minh MLflow có model, MinIO có reference đúng checksum. Chỉ bật một collector cho cùng nguồn. Chuyển khóa Drive qua kênh riêng, đặt ngoài thư mục configs.
-3. Trỏ DNS và đặt CHURN_DOMAIN cùng CHURN_PASSWORD_HASH (tạo bằng caddy hash-password) trong môi trường dịch vụ Caddy. Kiểm tra bằng `caddy validate --config infrastructure/Caddyfile --adapter caddyfile` trước khi nạp cấu hình trên host. Cấu hình mẫu chỉ mở ba endpoint có xác thực. Tạo tệp netrc quyền 600 với machine là tên miền, login churn và password tương ứng.
-4. Đặt CHURN_DOMAIN, CHURN_NETRC (đường dẫn netrc), EXPECTED_VERSION=1 trong shell. Chạy `bash scripts/deploy.sh` để cập nhật API và monitoring sau khi dịch vụ phụ thuộc đã sẵn sàng. Script dừng khi HTTPS hoặc phiên bản sai. Nếu lỗi, checkout commit tốt trước đó và chạy lại. Đây là triển khai thủ công. Kiểm tra POST /predict bằng mẫu README, đối chiếu prediction_logs và chạy lại kiểm thử Phase 6 cho V1. Cập nhật monitoring.yaml cùng reference trước khi đổi phiên bản khỏi V1.
+3. Khi có tên miền, cài Caddy 2.8+, trỏ DNS và đặt `CHURN_DOMAIN` cùng `CHURN_PASSWORD_HASH` (tạo bằng `caddy hash-password`) trong môi trường dịch vụ Caddy. Kiểm tra bằng `caddy validate --config infrastructure/Caddyfile --adapter caddyfile` trước khi nạp cấu hình trên host. Cấu hình mẫu cho phép ba endpoint có xác thực. Tạo tệp netrc quyền 600 với machine là tên miền, login churn và password tương ứng.
+4. Đặt `EXPECTED_VERSION=1` cho V1. Khi HTTPS đã sẵn sàng, thêm `CHURN_DOMAIN` và `CHURN_NETRC` để kiểm tra cả đường truy cập qua Caddy. Chạy `bash scripts/deploy.sh` để build API và image training, cập nhật API, rồi cập nhật collector hoặc monitoring nếu chúng đang chạy. Script kiểm tra `/health` và `/model-version` qua loopback, dùng cổng từ Docker Compose. Kiểm tra `POST /predict` bằng mẫu README, đối chiếu `prediction_logs` và chạy lại kiểm thử Phase 6 cho V1. Cập nhật `monitoring.yaml` cùng reference trước khi đổi phiên bản khỏi V1.
 
 ## Sao lưu và diễn tập phục hồi
 
@@ -17,8 +17,29 @@ Phục hồi trên máy cách ly cùng phiên bản Docker và PostgreSQL, giữ
 
 Để thử riêng PostgreSQL khi hệ thống ít ghi, chạy `bash scripts/check_restore.sh`. Lệnh stream từng database vào PostgreSQL tạm không có mạng (tmpfs 1 GiB), kiểm tra số dòng prediction_logs và model_versions rồi hủy container. Nếu có ghi đồng thời, số dòng có thể lệch. Lệnh không tạo bản sao lưu lâu dài hoặc phục hồi MinIO.
 
-## CD theo yêu cầu
+## CD khi push lên main
 
-Trên VPS đã có dịch vụ phụ thuộc, clone repo vào /opt/churn. Cài scripts/churn-release.sh thành /opt/churn-release.sh do quản trị viên quản lý. Đặt ba biến ở bước 4 trong /etc/churn/deploy.env, chỉ tài khoản triển khai được đọc. Giữ checkout sạch. Git chỉ cập nhật fast-forward đến đúng SHA đã kiểm thử và còn là đầu nhánh main.
+GitHub chạy CI khi push. Khi bật `CHURN_AUTO_DEPLOY`, push lên `main` chỉ gọi VPS sau khi CI đạt. VPS cập nhật fast-forward đến đúng commit đã kiểm thử nếu commit đó còn là đầu nhánh `main`. Các lần triển khai chạy lần lượt. CI trên pull request phục vụ kiểm thử, còn thao tác Run workflow với tùy chọn `deploy` cho phép chạy lại triển khai theo yêu cầu.
 
-Trong GitHub Environment production, giới hạn nhánh main và bật duyệt trước khi triển khai. Đặt secrets VPS_TARGET (user@host), VPS_PORT (mặc định 22), VPS_KEY (khóa riêng chuyên dụng) và VPS_KNOWN_HOSTS (dòng host key đã xác minh độc lập). Không đưa khóa vào Git hoặc chat. Chọn Actions → Churn CI → Run workflow trên main và bật deploy. Push thông thường chỉ chạy kiểm thử.
+### Thiết lập một lần trên VPS
+
+1. Dùng tài khoản SSH dành riêng cho triển khai, có quyền Git trong `/opt/churn` và được dùng Docker. Đảm bảo tài khoản này đọc được `.env` và checkout sạch. Cài script do quản trị viên quản lý sau khi lấy commit chứa cấu hình CD mới.
+
+   ```bash
+   cd /opt/churn
+   sudo install -m 0755 -o root -g root scripts/churn-release.sh /opt/churn-release.sh
+   ```
+
+2. Tạo `/etc/churn/deploy.env` với nội dung `EXPECTED_VERSION=1` để dùng với CatBoost V1. Cho tài khoản triển khai quyền đọc tệp. Thêm hai biến HTTPS ở bước VPS 4 khi đã cài Caddy.
+3. Tạo cặp khóa SSH riêng cho GitHub Actions. Thêm khóa công khai vào `~/.ssh/authorized_keys` của tài khoản triển khai với tiền tố sau, trên cùng một dòng. `ssh-ed25519 ...` biểu thị nội dung tệp `.pub`.
+
+   ```text
+   restrict,command="bash /opt/churn-release.sh" ssh-ed25519 ...
+   ```
+
+### Thiết lập một lần trên GitHub
+
+1. Tạo environment `production` và giới hạn triển khai từ `main`. Nếu thiết lập người duyệt bắt buộc, GitHub sẽ chờ họ duyệt mỗi lần triển khai.
+2. Thêm các environment secrets `VPS_TARGET` (`user@host`), `VPS_PORT` (mặc định `22`), `VPS_KEY` (khóa riêng chuyên dụng) và `VPS_KNOWN_HOSTS` (dòng host key đã xác minh từ phiên SSH tin cậy). Dùng cùng host và cổng như khi đăng nhập VPS. Đặt khóa riêng trực tiếp trong Secrets của GitHub.
+3. Trên `main`, chạy **Actions → Churn CI → Run workflow** với `deploy` được bật. Xác nhận bước `Deploy tested commit` và kiểm tra sức khỏe API đều đạt.
+4. Trong **Settings → Secrets and variables → Actions → Variables**, tạo biến cấp repository `CHURN_AUTO_DEPLOY` với giá trị `true`. Từ lần push tiếp theo lên `main`, CI đạt sẽ kích hoạt CD.
