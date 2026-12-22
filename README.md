@@ -91,7 +91,7 @@ Kiểm thử với transport Google Drive giả lập và PostgreSQL thật. Int
 ```sh
 docker compose --env-file .env -f infrastructure/compose.yaml run --rm \
   -e DRIVE_TEST_POSTGRES=1 -v "$PWD/tests:/tests:ro" --entrypoint sh collector \
-  -c 'python -m unittest discover -s /tests/unit -v && python -m unittest discover -s /tests/integration -v'
+  -c 'python -m unittest discover -s /tests/unit -p test_google_drive.py -v && python -m unittest discover -s /tests/integration -p test_drive_ingestion.py -v'
 ```
 
 ## Phase 4 · Kiểm tra chất lượng và phiên bản dữ liệu

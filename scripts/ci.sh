@@ -6,7 +6,7 @@ compose=(docker compose --env-file .env -f infrastructure/compose.yaml)
 if [[ ${1:-} == --build ]]; then
   "${compose[@]}" --profile training build collector monitoring training
 fi
-mounts=(-v "$PWD/tests:/tests:ro" -v "$PWD/scripts:/app/scripts:ro" -v "$PWD/configs:/app/configs:ro" -v "$PWD/src:/app/src:ro")
+mounts=(-v "$PWD/tests:/tests:ro" -v "$PWD/scripts:/app/scripts:ro" -v "$PWD/configs/schema_v1.json:/app/configs/schema_v1.json:ro" -v "$PWD/configs/model_v1.json:/app/configs/model_v1.json:ro" -v "$PWD/src:/app/src:ro")
 run_tests() {
   docker run --rm --network none "${mounts[@]}" -e PYTHONPATH=/app/src:/app:/tests/unit \
     --entrypoint python "$1" -m unittest -v "${@:2}"

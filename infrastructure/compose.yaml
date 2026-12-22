@@ -164,7 +164,9 @@ services:
       DVC_NO_ANALYTICS: "true"
     volumes:
       - ../data:/app/data
-      - ../configs:/app/configs:ro
+      - ../configs/model_v1.json:/app/configs/model_v1.json:ro
+      - ../configs/schema_v1.json:/app/configs/schema_v1.json:ro
+      - ../configs/monitoring.yaml:/app/configs/monitoring.yaml:ro
       - drive_spool:/var/lib/churn/drive-spool:ro
       - data_dvc_cache:/app/.dvc/cache
     depends_on:
@@ -199,7 +201,9 @@ services:
       DVC_SECRET_KEY: ${DVC_SECRET_KEY:-}
     volumes:
       - ../data:/app/data
-      - ../configs:/app/configs:ro
+      - ../configs/model_v1.json:/app/configs/model_v1.json:ro
+      - ../configs/schema_v1.json:/app/configs/schema_v1.json:ro
+      - ../configs/monitoring.yaml:/app/configs/monitoring.yaml:ro
       - data_dvc_cache:/app/.dvc/cache
     depends_on:
       mlflow:
@@ -254,7 +258,9 @@ services:
       DVC_NO_ANALYTICS: "true"
     volumes:
       - ../data/versioned/reference:/app/data/versioned/reference:ro
-      - ../configs:/app/configs:ro
+      - ../configs/model_v1.json:/app/configs/model_v1.json:ro
+      - ../configs/schema_v1.json:/app/configs/schema_v1.json:ro
+      - ../configs/monitoring.yaml:/app/configs/monitoring.yaml:ro
     depends_on:
       mlflow:
         condition: service_healthy
