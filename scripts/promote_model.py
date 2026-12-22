@@ -86,9 +86,10 @@ class Registry:
     def tag(self, run_id, key, value):
         self.call("runs/set-tag", {"run_id": run_id, "key": key, "value": value}, write=True)
 
-    def approve(self, run_id, reason):
+    def approve(self, run_id, reason, *, automated=False):
         _, _, identity = self.eligible(run_id)
-        record = {**identity, "approved_at": now(), "approved_by": pwd.getpwuid(os.getuid()).pw_name, "reason": reason}
+        record = {**identity, "approved_at": now(), "approved_by": pwd.getpwuid(os.getuid()).pw_name,
+                  "reason": reason, "decision_source": "policy" if automated else "operator"}
         self.tag(run_id, "promotion.approval", encoded(record).decode())
         return record
 

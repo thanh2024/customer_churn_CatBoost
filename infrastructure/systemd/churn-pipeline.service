@@ -1,0 +1,12 @@
+[Unit]
+Description=Churn batch ingestion, monitoring, retraining and promotion
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=churn-deploy
+WorkingDirectory=/opt/churn
+ExecStart=/usr/bin/python3 -m scripts.run_pipeline
+TimeoutStartSec=2h

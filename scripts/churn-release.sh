@@ -7,6 +7,9 @@ if [[ -n ${SSH_ORIGINAL_COMMAND:-} ]]; then
 fi
 [[ $revision =~ ^[0-9a-f]{40}$ ]] || exit 2
 cd /opt/churn
+mkdir -p .automation
+exec 9>>.automation/lock
+flock -w 900 9
 [[ -z $(git status --porcelain) ]]
 git fetch origin main
 if [[ $(git rev-parse FETCH_HEAD) != "$revision" ]]; then

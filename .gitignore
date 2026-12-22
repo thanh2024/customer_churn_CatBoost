@@ -1,6 +1,7 @@
 .env
 .env.*
 .promotion/
+.automation/
 !.env.example
 .venv/
 __pycache__/

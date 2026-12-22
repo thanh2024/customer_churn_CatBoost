@@ -16,6 +16,7 @@ from tempfile import TemporaryDirectory
 from uuid import UUID, uuid4
 
 import pandas as pd
+import mlflow
 from apscheduler.schedulers.blocking import BlockingScheduler
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -25,6 +26,7 @@ from churn_mlops.data.preprocessing import prepare_features
 from churn_mlops.data.validation import DataQualityError, V1_SCHEMA, feature_definition, validate_csv
 from churn_mlops.data.versioning import restore_snapshot
 from churn_mlops.model.evaluate import classification_metrics, matrix
+from churn_mlops.model.lineage import candidate_snapshot, candidate_training_data
 from churn_mlops.model.predict import load_serving_model
 from churn_mlops.monitoring.drift import classify_psi, evaluate_drift
 from churn_mlops.storage.database import connect_operations
@@ -79,9 +81,23 @@ def _registered_model(config: dict, schema: dict):
     if pinned is None:
         raise ValueError("Monitoring requires a pinned numeric MLflow model version")
     model = _load_model(os.environ["MLFLOW_TRACKING_URI"], *pinned.groups())
+    if config.get("model_run_id", model.run_id) != model.run_id:
+        raise RuntimeError("The model run does not match the serving version")
     if model.schema_version != schema["schema_version"] or list(model.features.items()) != list(schema["features"].items()):
         raise RuntimeError("Registry model does not match the monitoring feature schema")
     return model
+
+
+def select_live_model(config, schema, model_uri, run_id):
+    active = {**config, "model_uri": model_uri, "model_run_id": run_id}
+    model = _registered_model(active, schema)
+    if model.version != "1":
+        reference = candidate_snapshot(mlflow.MlflowClient(), model.run_id)
+        active.update(reference_pointer=reference["dataset_dvc_pointer"],
+                      reference_sha256=reference["processed_sha256"], reference_run_id=model.run_id)
+    elif model_uri != config["model_uri"]:
+        raise ValueError("V1 does not match the configured reference")
+    return active
 
 
 def _materialize_current(
@@ -120,10 +136,12 @@ def _evaluate(storage, batch: dict, period: date, config: dict, schema: dict, su
     if not enough_rows:
         summary.update(status="insufficient_data", reason="cohort_below_minimum_rows")
         return None, None
-    reference_payload = restore_snapshot(
-        Path(config["reference_pointer"]), config["reference_sha256"]
-    )
-    reference = prepare_features(pd.read_csv(BytesIO(reference_payload)), schema["features"])
+    if config.get("reference_run_id"):
+        features, partitions = candidate_training_data(mlflow.MlflowClient(), model.run_id, schema)
+        reference = features.loc[partitions.loc[partitions["partition"] == "train", "source_row"]].copy()
+    else:
+        reference_payload = restore_snapshot(Path(config["reference_pointer"]), config["reference_sha256"])
+        reference = prepare_features(pd.read_csv(BytesIO(reference_payload)), schema["features"])
     if len(reference) < config["min_rows"]:
         raise RuntimeError("Pinned training reference does not have enough rows")
 
@@ -210,6 +228,7 @@ def run_month(connection, storage, period: date, config: dict, schema: dict,
             "schema_version": schema["schema_version"],
             "reference_pointer": config["reference_pointer"],
             "reference_sha256": config["reference_sha256"],
+            "reference_run_id": config.get("reference_run_id"),
             "method": "psi", "threshold": config["psi_threshold"], "min_rows": config["min_rows"],
             "evidently_version": _EVIDENTLY_VERSION,
             "batch_id": str(batch["batch_id"]) if batch else None,
@@ -253,13 +272,19 @@ def main() -> int:
     mode.add_argument("--month", type=parse_month)
     mode.add_argument("--watch", action="store_true", help="check months with approved feature batches on a schedule")
     parser.add_argument("--batch-id", type=UUID, help="select an approved batch when a month has several")
+    parser.add_argument("--model-uri", help="numeric Registry URI of the model serving this run")
+    parser.add_argument("--model-run-id", type=UUID, help="training run currently serving the API")
     args = parser.parse_args()
     if args.watch and args.batch_id:
         parser.error("--batch-id requires --month")
+    if bool(args.model_uri) != bool(args.model_run_id) or (args.watch and args.model_uri):
+        parser.error("--model-uri and --model-run-id must be used together with --month")
     logging.basicConfig(level=logging.INFO)
     config = yaml.safe_load(Path("configs/monitoring.yaml").read_text(encoding="utf-8"))
     schema = json.loads(V1_SCHEMA.read_text(encoding="utf-8"))
     schema["features"] = feature_definition(V1_SCHEMA)
+    if args.model_uri:
+        config = select_live_model(config, schema, args.model_uri, args.model_run_id.hex)
     with connect_operations() as connection:
         migrate(connection)
         if not args.watch:

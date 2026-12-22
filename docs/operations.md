@@ -1,6 +1,6 @@
 # Vận hành Phase 9
 
-GitHub Actions chạy 21 unit test không cần CSV khi push hoặc mở pull request. Chạy `bash scripts/ci.sh --build` sau khi tạo .env. Khi máy có image training và CSV đúng checksum, chạy `bash scripts/ci.sh --with-data` để kiểm tra cả 24 bài. Script dùng image cục bộ nếu không truyền --build.
+GitHub Actions chạy các unit test không cần CSV khi push hoặc mở pull request. Chạy `bash scripts/ci.sh --build` sau khi tạo `.env`. Khi máy có image training và CSV đúng checksum, chạy `bash scripts/ci.sh --with-data` để kiểm tra thêm tập huấn luyện V1. Script dùng image cục bộ nếu không truyền `--build`.
 
 ## VPS
 
@@ -43,3 +43,20 @@ GitHub chạy CI khi push. Khi bật `CHURN_AUTO_DEPLOY`, push lên `main` chỉ
 2. Thêm các environment secrets `VPS_TARGET` (`user@host`), `VPS_PORT` (mặc định `22`), `VPS_KEY` (khóa riêng chuyên dụng) và `VPS_KNOWN_HOSTS` (dòng host key đã xác minh từ phiên SSH tin cậy). Dùng cùng host và cổng như khi đăng nhập VPS. Đặt khóa riêng trực tiếp trong Secrets của GitHub.
 3. Trên `main`, chạy **Actions → Churn CI → Run workflow** với `deploy` được bật. Xác nhận bước `Deploy tested commit` và kiểm tra sức khỏe API đều đạt.
 4. Trong **Settings → Secrets and variables → Actions → Variables**, tạo biến cấp repository `CHURN_AUTO_DEPLOY` với giá trị `true`. Từ lần push tiếp theo lên `main`, CI đạt sẽ kích hoạt CD.
+
+## Vòng lặp ML tự động trên VPS
+
+Trước khi bật timer, API V1, các dịch vụ phụ thuộc, tài khoản `churn-deploy` và Collector `--once` phải hoạt động. Chuyển riêng một gói `v1-lineage.tar.gz` gồm snapshot CSV huấn luyện và reference gốc, manifest `partitions.csv` gốc và `lineage.json` ghi source run ID và checksum. Dữ liệu trong gói ở ngoài Git. Đăng nhập VPS bằng tài khoản quản trị rồi chạy:
+
+```bash
+cd /opt/churn
+bash scripts/install_pipeline.sh /root/v1-lineage.tar.gz
+systemctl list-timers churn-pipeline.timer
+journalctl -u churn-pipeline.service -f
+```
+
+Installer xác minh gói thuộc phiên bản V1 đang đăng ký, phục hồi DVC từ cache trống và bổ sung manifest vào đúng run MLflow trên VPS. Nó chuyển kiểm tra model trong CD sang phiên bản đang phục vụ, thay các scheduler Collector và monitoring riêng bằng timer chạy mỗi năm phút sau khi lượt trước kết thúc.
+
+Mỗi lượt tải file, kiểm tra batch mới, chạy drift theo model đang phục vụ và gọi ZenML khi tín hiệu là `requested`. CSV phải chứa `Churn` với đủ hai lớp mới có thể kích hoạt retrain. Snapshot đầu vào được lưu ở DVC trước khi huấn luyện. PostgreSQL lưu đầu ra và ứng viên đang chờ promotion trong `pipeline_batches`. Nếu có lỗi hạ tầng, batch chưa hoàn tất sẽ được thử lại. Model bị từ chối hoặc rollback được ghi lại và vòng sau tiếp tục với batch khác.
+
+Chính sách Phase 8 tự cấp phê duyệt khi tất cả kiểm tra đạt. Aliasing, smoke test và rollback dùng chung luồng `scripts/promote_model.py`. Monitor lấy tập train của model mới từ con trỏ DVC và manifest MLflow. Khi muốn tạm dừng, chạy `systemctl disable --now churn-pipeline.timer`. Lượt đang chạy có thể hoàn thành trước khi thử lại.

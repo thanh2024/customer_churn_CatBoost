@@ -2,7 +2,6 @@
 # Update an existing VPS with a provisioned MLflow registry.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-: "${EXPECTED_VERSION:?missing approved version}"
 [[ -s .env && ! -e .promotion/pending.json ]]
 if [[ -n ${CHURN_DOMAIN:-} || -n ${CHURN_NETRC:-} ]]; then
   : "${CHURN_DOMAIN:?missing domain}"
@@ -13,6 +12,16 @@ fi
 compose=(docker compose --env-file .env -f infrastructure/compose.yaml
   --profile serving --profile training --profile monitoring --profile drive)
 "${compose[@]}" config --quiet
+if [[ ${EXPECTED_VERSION:-auto} == auto ]]; then
+  live_address=$("${compose[@]}" port api 8000)
+  EXPECTED_VERSION=$(curl -fsS --max-time 15 "http://$live_address/model-version" |
+    python3 -c 'import json,re,sys
+model = json.load(sys.stdin)
+version = model["model_version"]
+if model["model_name"] != "telco-churn-catboost" or not re.fullmatch(r"[1-9][0-9]*", version):
+    sys.exit("Invalid current serving model")
+print(version)')
+fi
 running_services=$("${compose[@]}" ps --status running --services)
 services=(api)
 for service in collector monitoring; do
@@ -31,7 +40,7 @@ if json.load(sys.stdin) != {"model_name":"telco-churn-catboost","model_version":
     sys.exit("Unexpected serving version")' "$EXPECTED_VERSION"
 }
 
-"${compose[@]}" build training "${services[@]}"
+"${compose[@]}" build training api collector monitoring
 "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 api
 api_address=$("${compose[@]}" port api 8000)
 verify_api "http://$api_address"

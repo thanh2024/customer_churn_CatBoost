@@ -12,6 +12,14 @@ from churn_mlops.model.retrain import common_partitions
 
 
 class RetrainingSplitTest(unittest.TestCase):
+    def test_promoted_baseline_excludes_its_training_and_validation_rows(self):
+        features = pd.DataFrame({"tenure": [2, 4, 8]}, index=[0, 2, 6])
+        partitions = pd.DataFrame({"partition": ["train", "validation", "test"], "source_row": [0, 6, 2]})
+        with patch.object(retrain, "candidate_training_data", return_value=(features, partitions)) as recover:
+            seen = retrain._baseline_seen("registry", SimpleNamespace(version="2", run_id="promoted"), {}, {})
+        recover.assert_called_once_with("registry", "promoted", {})
+        pd.testing.assert_series_equal(seen, pd.util.hash_pandas_object(features.loc[[0, 6]], index=False))
+
     def test_holdout_excludes_v1_seen_vectors_and_keeps_duplicates_together(self):
         features = pd.DataFrame({"example": [index // 3 for index in range(180)]})
         labels = pd.Series([index % 2 for index in range(len(features))])

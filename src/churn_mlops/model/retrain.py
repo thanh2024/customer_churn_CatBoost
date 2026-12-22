@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 from math import ceil
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 from uuid import UUID
 
@@ -16,11 +17,12 @@ import pandas as pd
 from psycopg.types.json import Jsonb
 from sklearn.model_selection import GroupShuffleSplit
 
-from churn_mlops.data.preprocessing import prepare_features, prepare_training
-from churn_mlops.data.validation import feature_definition, validate_csv
+from churn_mlops.data.preprocessing import prepare_training
+from churn_mlops.data.validation import feature_definition
 from churn_mlops.data.versioning import publish_retraining_snapshot, restore_snapshot
 from churn_mlops.model.approval import previous_approval, review_candidate
 from churn_mlops.model.evaluate import choose_threshold, classification_metrics, matrix
+from churn_mlops.model.lineage import candidate_training_data, monthly_training_data, partition_manifest
 from churn_mlops.model.predict import load_serving_model
 from churn_mlops.storage.database import connect_operations
 from churn_mlops.storage.datasets import DATASETS, dataset_store, read_verified
@@ -64,18 +66,15 @@ def common_partitions(features, labels, baseline_seen, *, seed, test_fraction, v
 
 
 def _baseline_seen(client, baseline, config, schema):
-    original = client.get_run(baseline.run_id)
-    if original.data.tags.get("dataset.sha256") != config["dataset_sha256"]:
-        raise RuntimeError("The original training dataset does not match the pinned V1 run")
-    payload = restore_snapshot(Path(config["dataset_pointer"]), config["dataset_sha256"])
-    features, _ = prepare_training(payload, schema)
-    with TemporaryDirectory(prefix="churn-v1-partitions-") as directory:
-        path = client.download_artifacts(baseline.run_id, "dataset/partitions.csv", directory)
-        partitions = pd.read_csv(path, dtype={"source_row": int})
-    if (partitions["source_row"].duplicated().any()
-            or set(partitions["source_row"]) != set(features.index)
-            or set(partitions["partition"]) != {"train", "validation", "test"}):
-        raise RuntimeError("The V1 split manifest does not match the original dataset")
+    if baseline.version == "1":
+        original = client.get_run(baseline.run_id)
+        if original.data.tags.get("dataset.sha256") != config["dataset_sha256"]:
+            raise RuntimeError("The original training dataset does not match the pinned V1 run")
+        payload = restore_snapshot(Path(config["dataset_pointer"]), config["dataset_sha256"])
+        features, _ = prepare_training(payload, schema)
+        partitions = partition_manifest(client, baseline.run_id, features.index)
+    else:
+        features, partitions = candidate_training_data(client, baseline.run_id, schema)
     seen = partitions.loc[partitions["partition"].isin(["train", "validation"]), "source_row"]
     return pd.util.hash_pandas_object(features.loc[seen], index=False)
 
@@ -178,8 +177,9 @@ def retrain_from_monitoring(run_id: UUID, config_path: str, schema_path: str, tr
             db.execute(_MIGRATION.read_text(encoding="utf-8"))
         with db.transaction():
             batch_id, period, checksum, path, baseline_uri, signal = _trigger(db, run_id)
-            if baseline_uri != f"models:/{config['registered_model']}/1":
-                raise ValueError("This retraining pipeline compares against the pinned CatBoost V1")
+            registered = re.fullmatch(r"models:/([^/]+)/([1-9][0-9]*)", baseline_uri)
+            if not registered or registered[1] != config["registered_model"]:
+                raise ValueError("The monitoring baseline is outside the configured Registry model")
             key_data = [_REVISION, str(run_id), checksum, path, config, schema, list(schema["features"])]
             key = sha256(json.dumps(key_data, sort_keys=True).encode()).hexdigest()
             db.execute("SELECT pg_advisory_xact_lock(%s)", (int.from_bytes(bytes.fromhex(key[:16]), signed=True),))
@@ -190,19 +190,13 @@ def retrain_from_monitoring(run_id: UUID, config_path: str, schema_path: str, tr
                 if approval is not None:
                     return {**prior[0], "approval": approval, "reused": True}
 
-            load_baseline = partial(load_serving_model, tracking_uri, config["registered_model"], "1")
+            load_baseline = partial(load_serving_model, tracking_uri, *registered.groups())
             baseline = load_baseline()
             if (baseline.run_id != signal["model_run_id"] or baseline.schema_version != schema["schema_version"]
                     or list(baseline.features.items()) != list(schema["features"].items())):
                 raise RuntimeError("Baseline does not match the monitoring run and schema")
             payload = read_verified(dataset_store(), DATASETS, path)
-            data = validate_csv(payload, "features", period, schema["features"])
-            cohort = schema["cohort"]
-            data = data.loc[data[cohort["column"]].isin(cohort["allowed"])]
-            if "Churn" not in data or set(data["Churn"]) != {0, 1} or len(data) < signal["min_rows"]:
-                raise ValueError("Retraining needs the monitored cohort with both churn classes and enough rows")
-            features = prepare_features(data, schema["features"])
-            labels = data["Churn"]
+            features, labels = monthly_training_data(payload, period, schema, signal["min_rows"])
             baseline_seen = _baseline_seen(client, baseline, config, schema)
             if prior:
                 summary = prior[0]

@@ -121,6 +121,7 @@ def main() -> int:
     seed.add_argument("file", type=Path)
     staged = commands.add_parser("staged", help="validate snapshots collected by Phase 3")
     staged.add_argument("--kind", choices=("features", "labels"))
+    staged.add_argument("--pending", action="store_true", help="process only unpublished snapshots")
     staged.add_argument("--schema", type=Path, default=V1_SCHEMA)
     commands.add_parser("migrate", help="initialize PostgreSQL dataset catalog only")
     args = parser.parse_args()
@@ -141,9 +142,12 @@ def main() -> int:
             SELECT d.batch_id, d.kind, d.period, d.checksum, d.staged_path
             FROM drive_file_versions d
             WHERE (%(kind)s::text IS NULL OR d.kind = %(kind)s)
+              AND (NOT %(pending)s OR NOT EXISTS (
+                  SELECT 1 FROM data_batches b WHERE b.batch_id = d.batch_id
+              ))
             ORDER BY d.collected_at, d.batch_id
             """,
-            {"kind": args.kind},
+            {"kind": args.kind, "pending": args.pending},
         ).fetchall()
         if not rows:
             print("No Drive batches in staging")
@@ -161,7 +165,7 @@ def main() -> int:
             batch = Batch(batch_id, kind, spool / staged_path, checksum, period)
             status = publish(connection, storage, batch, batch.path.read_bytes(),
                              schema if kind == "features" else None)
-            failed |= status != "validated"
+            failed |= not args.pending and status != "validated"
         return int(failed)
 
 

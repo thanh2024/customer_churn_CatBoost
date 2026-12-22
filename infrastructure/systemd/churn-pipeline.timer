@@ -1,0 +1,10 @@
+[Unit]
+Description=Scan Google Drive and process new churn batches
+
+[Timer]
+OnActiveSec=1min
+OnUnitInactiveSec=5min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
